@@ -1,6 +1,6 @@
-# [Project name]
+# CloudOps AI
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A production-grade, read-only AWS MSP Operations Platform for Orient Technologies — L1 Cloud Engineers monitor 20+ AWS accounts (EC2, RDS, CloudWatch, inventory) from a single dark-mode dashboard.
 
 ## Run & Operate
 

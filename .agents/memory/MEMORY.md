@@ -1,0 +1,2 @@
+- [Orval null param serialization](orval-null-params.md) — Orval sends `null` values as `"null"` string; always conditionally spread params instead of passing null.
+- [React Fragment import](react-fragment.md) — New JSX transform means `React` namespace is not auto-imported; use `Fragment` from react, not `React.Fragment`.

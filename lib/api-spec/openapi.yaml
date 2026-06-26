@@ -3,13 +3,25 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: CloudOps AI - AWS MSP Operations Platform API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: accounts
+    description: AWS account management
+  - name: ec2
+    description: EC2 instance operations
+  - name: rds
+    description: RDS database operations
+  - name: cloudwatch
+    description: CloudWatch alarms
+  - name: inventory
+    description: Resource inventory
+  - name: audit
+    description: Audit log
 paths:
   /healthz:
     get:
@@ -24,6 +36,300 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /accounts:
+    get:
+      operationId: getAccounts
+      tags: [accounts]
+      summary: List all AWS accounts
+      responses:
+        "200":
+          description: List of accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Account"
+
+  /accounts/{account_id}/health:
+    get:
+      operationId: getAccountHealth
+      tags: [accounts]
+      summary: Get health score for an account
+      parameters:
+        - name: account_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Account health score
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountHealth"
+
+  /ec2:
+    get:
+      operationId: getEC2Instances
+      tags: [ec2]
+      summary: List EC2 instances
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: region
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: status
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: health
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: search
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Paginated EC2 instances
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EC2Response"
+
+  /rds:
+    get:
+      operationId: getRDSInstances
+      tags: [rds]
+      summary: List RDS instances
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: region
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: status
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: health
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: search
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Paginated RDS instances
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RDSResponse"
+
+  /cloudwatch/alarms:
+    get:
+      operationId: getAlarms
+      tags: [cloudwatch]
+      summary: List CloudWatch alarms
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: state
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: search
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Paginated CloudWatch alarms
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlarmResponse"
+
+  /inventory:
+    get:
+      operationId: getInventory
+      tags: [inventory]
+      summary: List resource inventory
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: region
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: service
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: health
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: search
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: tag_key
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: tag_value
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Paginated resource inventory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryResponse"
+
+  /inventory/summary:
+    get:
+      operationId: getInventorySummary
+      tags: [inventory]
+      summary: Get inventory summary
+      responses:
+        "200":
+          description: Inventory summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventorySummary"
+
+  /inventory/refresh:
+    post:
+      operationId: triggerInventoryRefresh
+      tags: [inventory]
+      summary: Trigger inventory crawl
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Crawl job started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrawlJob"
+
+  /inventory/crawl-status:
+    get:
+      operationId: getCrawlStatus
+      tags: [inventory]
+      summary: Get crawl status for account
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Crawl status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrawlStatus"
+
+  /audit:
+    get:
+      operationId: getAuditLog
+      tags: [audit]
+      summary: Get audit log entries
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: action
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Audit log entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditResponse"
+
 components:
   schemas:
     HealthStatus:
@@ -31,6 +337,491 @@ components:
       properties:
         status:
           type: string
+        version:
+          type: string
+        environment:
+          type: string
+        mock_mode:
+          type: boolean
       required:
         - status
 
+    Account:
+      type: object
+      required: [id, name, environment, role_arn, regions, status]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        environment:
+          type: string
+          enum: [production, staging, development, sandbox]
+        role_arn:
+          type: string
+        regions:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        health_score:
+          type: ["integer", "null"]
+        last_crawled_at:
+          type: ["string", "null"]
+
+    AccountHealth:
+      type: object
+      required: [account_id, score, critical, warning, healthy, total]
+      properties:
+        account_id:
+          type: string
+        score:
+          type: integer
+        critical:
+          type: integer
+        warning:
+          type: integer
+        healthy:
+          type: integer
+        total:
+          type: integer
+        by_service:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              critical: { type: integer }
+              warning: { type: integer }
+              healthy: { type: integer }
+
+    EC2Instance:
+      type: object
+      required: [instance_id, name, state, instance_type, availability_zone, region, account_id, account_name, platform, ami_id, ami_age_days, ssm_status, cw_agent_installed, encrypted_volumes, security_groups, tags, health_status, health_issues, launch_time, uptime_hours, alarm_count]
+      properties:
+        instance_id:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+        instance_type:
+          type: string
+        availability_zone:
+          type: string
+        region:
+          type: string
+        account_id:
+          type: string
+        account_name:
+          type: string
+        private_ip:
+          type: ["string", "null"]
+        public_ip:
+          type: ["string", "null"]
+        elastic_ip:
+          type: ["string", "null"]
+        platform:
+          type: string
+        ami_id:
+          type: string
+        ami_age_days:
+          type: integer
+        cpu_percent:
+          type: ["number", "null"]
+        disk_percent:
+          type: ["number", "null"]
+        memory_percent:
+          type: ["number", "null"]
+        ssm_status:
+          type: string
+        cw_agent_installed:
+          type: boolean
+        encrypted_volumes:
+          type: boolean
+        iam_profile:
+          type: ["string", "null"]
+        security_groups:
+          type: array
+          items:
+            type: string
+        tags:
+          type: object
+          additionalProperties:
+            type: string
+        health_status:
+          type: string
+          enum: [healthy, warning, critical]
+        health_issues:
+          type: array
+          items:
+            type: string
+        launch_time:
+          type: string
+        uptime_hours:
+          type: number
+        alarm_count:
+          type: integer
+        volumes:
+          type: array
+          items:
+            $ref: "#/components/schemas/EBSVolume"
+
+    EBSVolume:
+      type: object
+      required: [volume_id, size_gb, encrypted, volume_type]
+      properties:
+        volume_id:
+          type: string
+        size_gb:
+          type: integer
+        encrypted:
+          type: boolean
+        volume_type:
+          type: string
+
+    EC2Stats:
+      type: object
+      required: [total, running, stopped, critical, warning, healthy]
+      properties:
+        total:
+          type: integer
+        running:
+          type: integer
+        stopped:
+          type: integer
+        critical:
+          type: integer
+        warning:
+          type: integer
+        healthy:
+          type: integer
+
+    EC2Response:
+      type: object
+      required: [instances, total, page, limit, stats]
+      properties:
+        instances:
+          type: array
+          items:
+            $ref: "#/components/schemas/EC2Instance"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        stats:
+          $ref: "#/components/schemas/EC2Stats"
+
+    RDSInstance:
+      type: object
+      required: [db_identifier, engine, engine_version, db_class, status, region, account_id, account_name, multi_az, encrypted, backup_retention_days, health_status, health_issues, tags]
+      properties:
+        db_identifier:
+          type: string
+        engine:
+          type: string
+        engine_version:
+          type: string
+        db_class:
+          type: string
+        status:
+          type: string
+        region:
+          type: string
+        account_id:
+          type: string
+        account_name:
+          type: string
+        multi_az:
+          type: boolean
+        encrypted:
+          type: boolean
+        backup_retention_days:
+          type: integer
+        latest_backup:
+          type: ["string", "null"]
+        cpu_percent:
+          type: ["number", "null"]
+        storage_percent:
+          type: ["number", "null"]
+        connections:
+          type: ["integer", "null"]
+        health_status:
+          type: string
+          enum: [healthy, warning, critical]
+        health_issues:
+          type: array
+          items:
+            type: string
+        pending_maintenance:
+          type: ["string", "null"]
+        tags:
+          type: object
+          additionalProperties:
+            type: string
+        endpoint:
+          type: ["string", "null"]
+        port:
+          type: ["integer", "null"]
+        vpc_id:
+          type: ["string", "null"]
+        maintenance_window:
+          type: ["string", "null"]
+
+    RDSStats:
+      type: object
+      required: [total, available, critical, warning, healthy]
+      properties:
+        total:
+          type: integer
+        available:
+          type: integer
+        critical:
+          type: integer
+        warning:
+          type: integer
+        healthy:
+          type: integer
+
+    RDSResponse:
+      type: object
+      required: [instances, total, page, limit, stats]
+      properties:
+        instances:
+          type: array
+          items:
+            $ref: "#/components/schemas/RDSInstance"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        stats:
+          $ref: "#/components/schemas/RDSStats"
+
+    CloudWatchAlarm:
+      type: object
+      required: [alarm_name, alarm_arn, state, metric_name, namespace, threshold, comparison_operator, account_id, region, updated_at]
+      properties:
+        alarm_name:
+          type: string
+        alarm_arn:
+          type: string
+        state:
+          type: string
+          enum: [OK, ALARM, INSUFFICIENT_DATA]
+        metric_name:
+          type: string
+        namespace:
+          type: string
+        threshold:
+          type: number
+        comparison_operator:
+          type: string
+        account_id:
+          type: string
+        region:
+          type: string
+        updated_at:
+          type: string
+        description:
+          type: ["string", "null"]
+
+    AlarmStats:
+      type: object
+      required: [total, in_alarm, ok, insufficient_data]
+      properties:
+        total:
+          type: integer
+        in_alarm:
+          type: integer
+        ok:
+          type: integer
+        insufficient_data:
+          type: integer
+
+    AlarmResponse:
+      type: object
+      required: [alarms, total, page, limit, stats]
+      properties:
+        alarms:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudWatchAlarm"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        stats:
+          $ref: "#/components/schemas/AlarmStats"
+
+    ResourceInventory:
+      type: object
+      required: [id, account_id, account_name, region, service, resource_type, resource_id, resource_name, arn, status, health_status, tags, last_crawled_at]
+      properties:
+        id:
+          type: string
+        account_id:
+          type: string
+        account_name:
+          type: string
+        region:
+          type: string
+        service:
+          type: string
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        resource_name:
+          type: string
+        arn:
+          type: string
+        status:
+          type: string
+        health_status:
+          type: string
+          enum: [healthy, warning, critical]
+        tags:
+          type: object
+          additionalProperties:
+            type: string
+        last_crawled_at:
+          type: string
+
+    InventoryResponse:
+      type: object
+      required: [resources, total, page, limit]
+      properties:
+        resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceInventory"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    AccountCrawlInfo:
+      type: object
+      required: [account_id, name, last_crawled_at, status, regions_count]
+      properties:
+        account_id:
+          type: string
+        name:
+          type: string
+        last_crawled_at:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [idle, running, error]
+        regions_count:
+          type: integer
+
+    InventorySummary:
+      type: object
+      required: [total_resources, by_service, by_region, by_health, accounts_last_crawled]
+      properties:
+        total_resources:
+          type: integer
+        by_service:
+          type: object
+          additionalProperties:
+            type: integer
+        by_region:
+          type: object
+          additionalProperties:
+            type: integer
+        by_health:
+          type: object
+          properties:
+            healthy: { type: integer }
+            warning: { type: integer }
+            critical: { type: integer }
+          required: [healthy, warning, critical]
+        accounts_last_crawled:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccountCrawlInfo"
+
+    CrawlJob:
+      type: object
+      required: [job_id, status, account_id]
+      properties:
+        job_id:
+          type: string
+        status:
+          type: string
+        account_id:
+          type: string
+
+    CrawlStatus:
+      type: object
+      required: [status, regions_done, regions_total, account_id]
+      properties:
+        account_id:
+          type: string
+        status:
+          type: string
+        regions_done:
+          type: integer
+        regions_total:
+          type: integer
+        started_at:
+          type: ["string", "null"]
+        last_completed_at:
+          type: ["string", "null"]
+
+    AuditEntry:
+      type: object
+      required: [id, action, account_id, account_name, user_id, timestamp]
+      properties:
+        id:
+          type: string
+        action:
+          type: string
+        account_id:
+          type: string
+        account_name:
+          type: string
+        user_id:
+          type: string
+        details:
+          type: ["string", "null"]
+        timestamp:
+          type: string
+
+    AuditResponse:
+      type: object
+      required: [entries, total, page, limit]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    CPUDataPoint:
+      type: object
+      required: [time, value, account_id]
+      properties:
+        time:
+          type: string
+        value:
+          type: number
+        account_id:
+          type: string
+        account_name:
+          type: string

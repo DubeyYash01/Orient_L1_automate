@@ -1,0 +1,831 @@
+Build a production-grade enterprise AWS MSP Operations Platform called "CloudOps AI".
+This is Prompt 1 of 3 — build ONLY what is described here. Do not add extra features.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PROJECT CONTEXT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+I am an L1 Cloud Engineer at an MSP (Orient Technologies) managing 20+ production AWS
+accounts for banking, healthcare, and enterprise clients. This platform automates
+repetitive monitoring tasks so engineers stop doing manual checks across accounts.
+
+CRITICAL SAFETY RULE — READ THIS FIRST:
+This application connects to PRODUCTION AWS accounts.
+It must NEVER make any write, modify, delete, restart, or destructive API call.
+ALL AWS operations are READ-ONLY without exception.
+Enforce this at the Python service layer — not just the UI.
+Any future write functionality will be added in Phase 3 with approval workflows.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 1 — REPLIT CONFIGURATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Create a .replit file at the root with:
+
+[run]
+command = "bash start.sh"
+
+Create start.sh at the root:
+#!/bin/bash
+# Start backend
+cd backend
+pip install -r requirements.txt -q
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload &
+# Start frontend
+cd ../frontend
+npm install --silent
+npm run dev -- --port 3000 &
+wait
+
+Create replit.nix or use the Replit UI to ensure Python 3.11 and Node 20 are available.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 2 — PROJECT STRUCTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Create this exact folder structure:
+
+cloudops-ai/
+├── .replit
+├── start.sh
+├── .env.example
+├── README.md
+├── backend/
+│   ├── main.py
+│   ├── requirements.txt
+│   ├── api/
+│   │   ├── __init__.py
+│   │   └── routes/
+│   │       ├── __init__.py
+│   │       ├── accounts.py
+│   │       ├── ec2.py
+│   │       ├── rds.py
+│   │       ├── inventory.py
+│   │       ├── alarms.py
+│   │       └── audit.py
+│   ├── services/
+│   │   ├── __init__.py
+│   │   ├── aws/
+│   │   │   ├── __init__.py
+│   │   │   ├── client.py        ← safety layer lives here
+│   │   │   ├── ec2_service.py
+│   │   │   ├── rds_service.py
+│   │   │   └── cloudwatch_service.py
+│   │   └── inventory/
+│   │       ├── __init__.py
+│   │       └── crawler.py
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── account.py
+│   │   ├── inventory.py
+│   │   └── audit.py
+│   ├── db/
+│   │   ├── __init__.py
+│   │   └── database.py
+│   ├── core/
+│   │   ├── __init__.py
+│   │   ├── config.py
+│   │   └── health_scorer.py
+│   └── mock/
+│       ├── __init__.py
+│       └── mock_data.py
+└── frontend/
+    ├── package.json
+    ├── tsconfig.json
+    ├── tailwind.config.ts
+    ├── next.config.ts
+    ├── app/
+    │   ├── layout.tsx
+    │   ├── page.tsx               ← Home dashboard
+    │   ├── login/
+    │   │   └── page.tsx
+    │   ├── ec2/
+    │   │   └── page.tsx
+    │   ├── rds/
+    │   │   └── page.tsx
+    │   ├── inventory/
+    │   │   └── page.tsx
+    │   └── alarms/
+    │       └── page.tsx
+    ├── components/
+    │   ├── layout/
+    │   │   ├── TopNavbar.tsx
+    │   │   └── SideNav.tsx
+    │   ├── ui/
+    │   │   ├── HealthBadge.tsx
+    │   │   ├── StatCard.tsx
+    │   │   ├── MetricSparkline.tsx
+    │   │   └── ResourceTable.tsx
+    │   └── dashboard/
+    │       ├── AccountSelector.tsx
+    │       ├── HealthRingChart.tsx
+    │       └── AuditLogFeed.tsx
+    ├── lib/
+    │   ├── api.ts                 ← all API calls go here
+    │   └── utils.ts
+    └── types/
+        └── index.ts               ← all shared TypeScript types
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 3 — BACKEND
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- requirements.txt ---
+
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+boto3==1.34.0
+sqlalchemy==2.0.30
+asyncpg==0.29.0
+alembic==1.13.1
+python-jose[cryptography]==3.3.0
+python-multipart==0.0.9
+httpx==0.27.0
+pydantic-settings==2.2.1
+redis==5.0.4
+celery==5.4.0
+structlog==24.1.0
+apscheduler==3.10.4
+psycopg2-binary==2.9.9
+
+--- backend/core/config.py ---
+
+Use pydantic-settings BaseSettings to load:
+  MOCK_AWS: bool = True         ← default true for safe development
+  DATABASE_URL: str
+  REDIS_URL: str
+  SECRET_KEY: str
+  ENVIRONMENT: str = "development"
+  AWS_DEFAULT_REGION: str = "ap-south-1"
+  ANTHROPIC_API_KEY: str = ""   ← unused until Phase 2
+  MAX_CONCURRENT_CRAWLERS: int = 5
+  CRAWL_DELAY_MS: int = 100
+
+--- backend/services/aws/client.py --- THE SAFETY LAYER ---
+
+Create a ReadOnlyAWSClient class with these rules:
+
+ALLOWED_CALLS = {
+  "ec2": [
+    "describe_instances", "describe_volumes", "describe_security_groups",
+    "describe_addresses", "describe_regions", "describe_availability_zones",
+    "describe_snapshots", "describe_images", "describe_instance_status",
+    "describe_network_interfaces", "describe_subnets", "describe_vpcs",
+    "describe_route_tables", "describe_internet_gateways"
+  ],
+  "rds": [
+    "describe_db_instances", "describe_db_clusters",
+    "describe_db_snapshots", "describe_db_cluster_snapshots",
+    "describe_db_parameter_groups", "describe_pending_maintenance_actions"
+  ],
+  "cloudwatch": [
+    "describe_alarms", "get_metric_data", "get_metric_statistics",
+    "list_metrics", "describe_alarm_history"
+  ],
+  "sts": ["assume_role", "get_caller_identity"],
+  "s3": ["list_buckets", "get_bucket_location", "get_bucket_encryption",
+         "get_bucket_versioning", "get_bucket_policy_status",
+         "get_bucket_logging", "get_bucket_lifecycle_configuration",
+         "get_public_access_block"],
+  "resourcegroupstaggingapi": ["get_resources"],
+  "resource-explorer-2": ["search", "list_indexes"],
+  "iam": ["generate_credential_report", "get_credential_report",
+          "list_users", "list_roles", "list_policies",
+          "get_account_summary", "list_mfa_devices",
+          "list_access_keys", "get_account_password_policy"],
+  "backup": ["list_backup_jobs", "list_backup_plans",
+             "list_recovery_points_by_backup_vault",
+             "list_backup_vaults"],
+  "ssm": ["describe_instance_information", "describe_patch_compliance_details",
+          "list_compliance_summaries", "get_inventory"],
+  "ce": ["get_cost_and_usage", "get_cost_forecast"]
+}
+
+The class must:
+1. Accept service_name and method_name before making any call
+2. Check method_name is in ALLOWED_CALLS[service_name] — raise PermissionError if not
+3. Create boto3 session using either:
+   a. AssumeRole: call sts:assume_role with role_arn and session name
+   b. Direct: use environment credentials (for dev/mock mode)
+4. Log every call to structlog: account_id, region, service, method, timestamp
+5. Catch botocore.exceptions.ClientError and return structured error dict
+6. Add configurable delay (CRAWL_DELAY_MS) between calls
+
+--- backend/services/inventory/crawler.py ---
+
+class InventoryCrawler:
+
+  async def discover_regions(self, account_id: str) -> list[str]:
+    → Use ec2:describe_regions to get all enabled regions
+    → Filter out disabled/opted-out regions
+    → Cache result in Redis for 1 hour (regions rarely change)
+    → Return list like ["ap-south-1", "us-east-1", "eu-west-1", ...]
+
+  async def crawl_account(self, account_id: str):
+    → Get active regions from discover_regions
+    → Use asyncio.gather with semaphore (max 5 concurrent) to crawl all regions
+    → Update crawl status in Redis: {status, regions_done, regions_total, started_at}
+    → After all regions done, update last_crawled_at in DB
+
+  async def crawl_region(self, account_id: str, region: str):
+    → Run all service crawlers for this region in parallel
+    → Services: ec2, rds, s3 (skip region for S3 — it's global), lambda,
+                elb, autoscaling
+    → Each service result upserts into resource_inventory table
+    → On error: log it, mark region as "error", continue to next
+
+  async def crawl_service(self, account_id: str, region: str, service: str) -> list[dict]:
+    → Call ReadOnlyAWSClient for the appropriate describe_ method
+    → Normalize response into standard resource dict format
+    → Add: account_id, region, service, resource_type, resource_id,
+           resource_name, arn, status, tags, raw_data
+
+  Primary inventory method — try this first:
+  async def crawl_via_resource_tagging_api(self, account_id: str) -> list[dict]:
+    → Call resourcegroupstaggingapi:get_resources with ResourceTypeFilters=[]
+    → This returns ALL resources across ALL regions in paginated responses
+    → For each resource, extract ARN (parse account/region/service from ARN)
+    → Store in resource_inventory table
+    → This is one API call vs hundreds — use it first
+
+  Fallback:
+  async def crawl_via_resource_explorer(self, account_id: str) -> list[dict]:
+    → Call resource-explorer-2:search with QueryString="*"
+    → Works if Resource Explorer is enabled in the account
+    → Paginate through all results
+
+--- backend/core/health_scorer.py ---
+
+def score_ec2_instance(instance: dict) -> tuple[str, list[str]]:
+  Returns (health_status, list_of_issues)
+  
+  CRITICAL if any:
+  - CPU > 80% (from CloudWatch metrics)
+  - Disk usage > 90%
+  - State is "stopped" (unexpected stop)
+  - SSM status is "offline" or "connection_lost"
+  - Any attached volume is unencrypted
+  - No IAM instance profile attached (security risk)
+  
+  WARNING if any:
+  - CPU 60-80%
+  - Disk 70-90%
+  - AMI older than 90 days
+  - Missing CloudWatch agent
+  - Public IP without Elastic IP (unexpected)
+  - Security group with 0.0.0.0/0 ingress on sensitive ports
+  
+  HEALTHY: none of the above
+
+def score_rds_instance(instance: dict) -> tuple[str, list[str]]:
+  CRITICAL if any:
+  - Backup retention = 0 (no backups!)
+  - Storage encryption disabled
+  - Multi-AZ disabled AND environment is "production"
+  - CPU > 80%
+  - Storage > 90% full
+  
+  WARNING if any:
+  - CPU 60-80%
+  - Storage 70-90%
+  - Pending maintenance updates
+  - Minor version upgrade available
+  
+  HEALTHY: none of the above
+
+def calculate_account_health_score(resources: list[dict]) -> int:
+  Returns 0-100 score
+  critical_count = count of critical resources
+  warning_count = count of warning resources
+  total = len(resources)
+  if total == 0: return 100
+  score = 100 - (critical_count * 10) - (warning_count * 3)
+  return max(0, min(100, score))
+
+--- backend/mock/mock_data.py ---
+
+MOCK_ACCOUNTS = [
+  {id: "111122223333", name: "BankCorp Production", environment: "production",
+   role_arn: "arn:aws:iam::111122223333:role/CloudOpsReadOnly",
+   regions: ["ap-south-1", "us-east-1", "eu-west-1"]},
+  {id: "444455556666", name: "HealthCare Staging", environment: "staging",
+   role_arn: "arn:aws:iam::444455556666:role/CloudOpsReadOnly",
+   regions: ["ap-south-1", "us-east-1"]},
+  {id: "777788889999", name: "EnterpriseCo Dev", environment: "development",
+   role_arn: "arn:aws:iam::777788889999:role/CloudOpsReadOnly",
+   regions: ["ap-south-1"]}
+]
+
+Generate realistic mock data for:
+
+EC2 INSTANCES (20 total across accounts):
+- 5 instances healthy (CPU 20-40%, disk 30-50%, SSM online, encrypted)
+- 5 instances with warnings (CPU 65-75% or AMI > 90 days or missing CW agent)
+- 3 instances critical (CPU > 82%, or stopped, or unencrypted volume)
+- 2 instances stopped (critical)
+- Mix of: t3.medium, t3.large, m5.xlarge, c5.2xlarge, r5.large
+- Mix of: Amazon Linux 2, Ubuntu 22.04, Windows Server 2022
+- Realistic names: web-server-01, api-gateway-prod, db-proxy-01, jenkins-master, etc.
+- All in ap-south-1 and us-east-1
+
+RDS INSTANCES (8 total):
+- 3 MySQL instances (healthy)
+- 2 PostgreSQL instances (1 warning — pending maintenance, 1 healthy)
+- 1 Aurora cluster (healthy, Multi-AZ)
+- 1 instance with no backup (critical)
+- 1 instance unencrypted (critical)
+- Realistic names: customer-db-prod, analytics-rds, auth-postgres, etc.
+
+CLOUDWATCH ALARMS (15 total):
+- 4 in ALARM state (mix of high CPU, high disk, RDS storage)
+- 8 in OK state
+- 3 in INSUFFICIENT_DATA state
+- Realistic metric names and thresholds
+
+INVENTORY (180 total resources):
+- EC2: 20, RDS: 8, S3: 15 buckets, Lambda: 80 functions,
+  ELB: 12, AutoScaling: 10, ElastiCache: 5, DynamoDB: 10,
+  ECS: 10, CloudFront: 3, Route53: 7
+
+Each resource must have realistic:
+- ARN format: arn:aws:{service}:{region}:{account_id}:{type}/{name}
+- Tags: Name, Environment, Project, Owner, CostCenter
+
+--- backend API routes ---
+
+GET /api/accounts
+  → If MOCK_AWS: return MOCK_ACCOUNTS
+  → Else: return from database
+
+GET /api/accounts/{account_id}/health
+  → Calculate health score from all resources for this account
+  → Return: {score, critical, warning, healthy, total, by_service}
+
+GET /api/ec2
+  Query: account_id, region, status, health, search, page=1, limit=50
+  → If MOCK_AWS: filter and return mock EC2 data
+  → Else: return from resource_inventory table
+  → Include metrics (CPU, disk) from CloudWatch or mock
+  → Return: {instances: [...], total, page, limit, stats}
+
+GET /api/rds
+  Same pattern as EC2 but for RDS instances
+
+GET /api/cloudwatch/alarms
+  Query: account_id, state, page, limit
+  → Return alarms from mock or CloudWatch
+  → Include: alarm_name, state, metric, threshold, account, region
+
+GET /api/inventory
+  Query: account_id (multi), region (multi), service (multi),
+         health, search, tag_key, tag_value, page=1, limit=100
+  → Query resource_inventory table with filters
+  → Return paginated results with total_count
+
+GET /api/inventory/summary
+  → Return: {total_resources, by_service, by_region, by_account, by_health,
+             accounts_last_crawled: [{account_id, name, last_crawled_at, status}]}
+
+POST /api/inventory/refresh
+  Query: account_id
+  → Trigger background crawl task (or mock crawl in MOCK mode)
+  → Return: {job_id, status: "started", account_id}
+
+GET /api/inventory/crawl-status
+  Query: account_id
+  → Return: {status, regions_done, regions_total, started_at, last_completed_at}
+
+GET /api/audit
+  Query: account_id, user_id, action, page, limit
+  → Return audit log entries
+
+GET /api/health
+  → Simple health check: {status: "ok", version, environment, db: "ok", redis: "ok"}
+
+All routes:
+- Return errors as: {error: true, code: "ERROR_CODE", message: "...", detail: "..."}
+- Log every request with structlog
+- Return CORS headers (allow frontend origin)
+- Include response time header
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 4 — FRONTEND
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- package.json dependencies ---
+
+next: 14.2.0
+react: 18.3.0
+react-dom: 18.3.0
+typescript: 5.4.0
+tailwindcss: 3.4.0
+@radix-ui/react-dropdown-menu
+@radix-ui/react-dialog
+@radix-ui/react-tooltip
+@radix-ui/react-select
+@radix-ui/react-tabs
+lucide-react: latest
+recharts: 2.12.0
+clsx
+tailwind-merge
+class-variance-authority
+axios
+
+--- Design system (apply globally) ---
+
+Colors (CSS variables in globals.css):
+--color-primary: #0ea5e9
+--color-success: #22c55e
+--color-warning: #f59e0b
+--color-critical: #ef4444
+--color-bg-dark: #0f1117
+--color-surface-dark: #1a1f2e
+--color-surface-darker: #141824
+--color-border-dark: #2d3748
+--color-text-primary: #f1f5f9
+--color-text-secondary: #94a3b8
+--color-text-muted: #64748b
+
+Dark mode is default. Light mode available via toggle.
+Use Tailwind dark: prefix throughout.
+Glassmorphism cards: backdrop-blur-sm bg-white/5 border border-white/10 rounded-xl
+All cards have: rounded-xl border shadow-sm
+
+--- frontend/types/index.ts ---
+
+Define TypeScript interfaces for every data type:
+
+interface Account {
+  id: string; name: string; account_id: string;
+  environment: "production" | "staging" | "development" | "sandbox";
+  role_arn: string; regions: string[]; status: string;
+  health_score?: number; last_crawled_at?: string;
+}
+
+interface EC2Instance {
+  instance_id: string; name: string; state: string;
+  instance_type: string; availability_zone: string; region: string;
+  account_id: string; account_name: string;
+  private_ip?: string; public_ip?: string; elastic_ip?: string;
+  platform: string; ami_id: string; ami_age_days: number;
+  cpu_percent?: number; disk_percent?: number; memory_percent?: number;
+  ssm_status: string; cw_agent_installed: boolean;
+  encrypted_volumes: boolean; iam_profile?: string;
+  security_groups: string[]; tags: Record<string, string>;
+  health_status: "healthy" | "warning" | "critical";
+  health_issues: string[];
+  launch_time: string; uptime_hours: number;
+  alarm_count: number;
+}
+
+interface RDSInstance {
+  db_identifier: string; engine: string; engine_version: string;
+  db_class: string; status: string; region: string;
+  account_id: string; account_name: string;
+  multi_az: boolean; encrypted: boolean;
+  backup_retention_days: number; latest_backup?: string;
+  cpu_percent?: number; storage_percent?: number; connections?: number;
+  health_status: "healthy" | "warning" | "critical";
+  health_issues: string[];
+  pending_maintenance?: string; tags: Record<string, string>;
+}
+
+interface ResourceInventory {
+  id: string; account_id: string; account_name: string;
+  region: string; service: string; resource_type: string;
+  resource_id: string; resource_name: string; arn: string;
+  status: string; health_status: "healthy" | "warning" | "critical";
+  tags: Record<string, string>; last_crawled_at: string;
+}
+
+interface CloudWatchAlarm {
+  alarm_name: string; alarm_arn: string; state: "OK" | "ALARM" | "INSUFFICIENT_DATA";
+  metric_name: string; namespace: string; threshold: number;
+  comparison_operator: string; account_id: string; region: string;
+  updated_at: string; description?: string;
+}
+
+interface InventorySummary {
+  total_resources: number;
+  by_service: Record<string, number>;
+  by_region: Record<string, number>;
+  by_health: { healthy: number; warning: number; critical: number };
+  accounts_last_crawled: Array<{
+    account_id: string; name: string; last_crawled_at: string;
+    status: "idle" | "running" | "error"; regions_count: number;
+  }>;
+}
+
+--- frontend/lib/api.ts ---
+
+Create API client using axios with base URL from env (NEXT_PUBLIC_API_URL).
+Create typed functions for every endpoint:
+- getAccounts(): Promise<Account[]>
+- getAccountHealth(accountId): Promise<HealthScore>
+- getEC2Instances(filters): Promise<PaginatedResponse<EC2Instance>>
+- getRDSInstances(filters): Promise<PaginatedResponse<RDSInstance>>
+- getAlarms(filters): Promise<PaginatedResponse<CloudWatchAlarm>>
+- getInventory(filters): Promise<PaginatedResponse<ResourceInventory>>
+- getInventorySummary(): Promise<InventorySummary>
+- triggerRefresh(accountId): Promise<{job_id: string}>
+- getCrawlStatus(accountId): Promise<CrawlStatus>
+
+--- /login page ---
+
+Centered card on dark background with subtle grid pattern.
+Logo: "☁ CloudOps AI" in top-left + "Orient Technologies" below in muted text.
+Two login options as cards:
+  Card 1: AWS SSO — icon, title, description, "Connect via SSO" button (sky blue)
+  Card 2: Cross-Account Role — icon, title, fields for Role ARN + Session Name,
+          "Assume Role" button
+Bottom note: "Read-only access • Production safe • All actions audited"
+On successful login → redirect to /
+
+--- / (Home Dashboard) ---
+
+Layout: SideNav (left, 64px collapsed / 240px expanded) + main content area
+
+TOP BAR:
+- Left: Page title "Dashboard"
+- Center: AccountSelector dropdown (see component spec)
+- Right: region pill, notification bell (badge), dark/light toggle, user avatar + name
+
+CONTENT — 4-column grid on desktop, 1-column on mobile:
+
+Row 1 — Health overview (spans full width):
+  Left (1/3): HealthRingChart — big donut chart 0-100, colored by score
+              Under it: account name, "as of X minutes ago", Refresh button
+  Right (2/3): 6 stat tiles in 2x3 grid:
+    - Total Resources (number, blue)
+    - Critical Alerts (number, red, pulsing dot if > 0)
+    - Warnings (number, amber)
+    - Healthy Resources (number, green)
+    - Cost This Month (placeholder "—", gray, lock icon)
+    - Security Findings (placeholder "—", gray, lock icon)
+
+Row 2 — Charts:
+  Left (1/2): Line chart — CPU trend last 24h, one line per account
+              X-axis: time, Y-axis: CPU%, reference line at 80%
+              Use Recharts LineChart with responsive container
+  Right (1/2): Pie chart — resource health distribution
+              Segments: healthy (green), warning (amber), critical (red)
+              Center label: total resource count
+
+Row 3 — Two columns:
+  Left: Top Issues list
+    - Show top 10 critical/warning resources across all accounts
+    - Each row: health badge, resource name, account, issue description
+    - Click row → navigate to relevant page (/ec2, /rds, etc.)
+  Right: Recent Events (AuditLogFeed)
+    - Last 10 audit log entries
+    - Each: icon, action, account, time ago
+    - Scrollable
+
+--- /ec2 page ---
+
+STATS BAR (top, horizontal):
+  Total: [n] | Running: [n] | Stopped: [n] | Critical: [n] | Warning: [n] | Healthy: [n]
+
+FILTER BAR (below stats):
+  Account selector (dropdown) | Region selector | Status filter | Health filter |
+  Search input (by name or instance ID) | Export CSV button
+
+TABLE columns (sortable, all):
+  Name | Instance ID | State | Type | AZ | CPU% | Disk% | Mem% | SSM | Alarms | Health
+
+Row behavior:
+  - Red left border + subtle red background tint if Critical
+  - Amber left border + subtle amber background tint if Warning
+  - Clicking a row expands it to show a detail panel below:
+    Detail panel shows:
+    - AMI ID + age, IAM profile, launch time, uptime
+    - Private IP, Public IP, Elastic IP
+    - Security groups list
+    - Volumes table (vol-id, size, encrypted Y/N, type)
+    - Health issues list (each issue with icon and explanation)
+    - Tags display (key: value chips)
+
+Loading state: show skeleton rows (8 rows) while fetching
+Empty state: "No EC2 instances found for the selected filters" with icon
+
+--- /rds page ---
+
+Same layout pattern as /ec2 but for RDS.
+TABLE columns: Name | Engine | Version | Class | Status | CPU% | Storage% | Multi-AZ | Backups | Encrypted | Health
+
+Expanded row shows:
+  - Endpoint, port, VPC
+  - Latest snapshot date
+  - Backup retention days
+  - Maintenance window
+  - Performance Insights: link (external, opens AWS console in new tab)
+  - Tags
+
+--- /inventory page ---
+
+SUMMARY BAR (top):
+  Big number: total resources | then pills: EC2: [n] | RDS: [n] | S3: [n] | Lambda: [n] | ELB: [n] | +more
+  Right side: "Last crawled: X minutes ago" + Refresh button
+              If crawl running: animated progress bar + "Scanning [region]..."
+
+FILTER PANEL (left sidebar, collapsible on mobile):
+  Account (checkboxes, grouped: Production, Staging, Dev)
+  Region (checkboxes, grouped by geography:
+    Asia Pacific: ap-south-1, ap-southeast-1, ap-northeast-1...
+    US: us-east-1, us-east-2, us-west-2...
+    Europe: eu-west-1, eu-central-1...)
+  Service type (checkboxes with icons: EC2, RDS, S3, Lambda, ELB, etc.)
+  Health (radio: All / Healthy / Warning / Critical)
+  Search (text input — searches name, ID, ARN)
+  Tag filter (two inputs: key + value)
+
+MAIN TABLE:
+  Columns: Resource Name | Service | Type | Account | Region | Status | Health | Tags | Last Seen
+  Clicking a row opens a RIGHT SIDE DRAWER (slide in from right):
+    Drawer header: resource name + health badge
+    Section: Details (account, region, service, type, ARN)
+    Section: Status + timestamps
+    Section: Tags (formatted as key: value pairs)
+    Section: Raw data (collapsible JSON viewer, pretty printed)
+    Close button at top right
+
+STALE DATA BANNER:
+  If any account's last_crawled_at is > 30 minutes ago, show yellow banner:
+  "⚠ Data for [Account Name] may be outdated (last crawled 45m ago)" + Refresh button
+
+--- /alarms page ---
+
+STATS BAR: Total: [n] | In Alarm: [n] | OK: [n] | Insufficient Data: [n]
+
+TABLE columns: Alarm Name | Account | Namespace | Metric | State | Threshold | Last Updated
+
+Row behavior:
+  - ALARM state: red background tint
+  - INSUFFICIENT_DATA: amber background tint
+  - OK: normal
+
+Filter: state filter (All/ALARM/OK/INSUFFICIENT_DATA) | Account | Search
+
+--- Shared Components ---
+
+HealthBadge component:
+  Props: status ("critical" | "warning" | "healthy"), size ("sm" | "md")
+  Critical: red background, red text, pulsing dot
+  Warning: amber background, amber text
+  Healthy: green background, green text
+
+StatCard component:
+  Props: title, value, icon, trend (optional), color, onClick (optional)
+  Shows: icon top-left, value large center, title below, trend indicator bottom
+  Hover: slight scale + border glow
+
+MetricSparkline component:
+  Props: data (number[]), color, height
+  Small Recharts AreaChart, no axes, just the shape
+  Shows trend at a glance
+
+ResourceTable component:
+  Props: columns, data, onRowClick, loading, emptyMessage
+  Built-in: sort on click header, loading skeleton, empty state
+  Sortable: click column header to sort asc/desc
+  Mobile: collapses to card layout at <768px
+
+AccountSelector component:
+  Dropdown showing all accounts grouped by environment
+  Production accounts: red dot indicator
+  Currently selected: highlighted
+  Shows: account name + account ID + health score
+
+TopNavbar component:
+  Height 56px, background surface-dark, border bottom
+  Left: hamburger (mobile) / breadcrumb (desktop)
+  Center: AccountSelector
+  Right: region indicator | refresh button | bell icon | theme toggle | avatar
+
+SideNav component:
+  Width 240px expanded, 64px icon-only collapsed
+  Toggle button at bottom
+  Navigation items with icons (use lucide-react icons):
+    Dashboard (Home icon) → /
+    Global Inventory (Globe icon) → /inventory
+    EC2 Instances (Server icon) → /ec2
+    RDS Databases (Database icon) → /rds
+    CloudWatch Alarms (Bell icon) → /alarms
+    --- Coming Soon (dimmed with Lock icon) ---
+    S3 Buckets → greyed, lock
+    IAM Security → greyed, lock
+    Security Hub → greyed, lock
+    Cost Explorer → greyed, lock
+    Backup Status → greyed, lock
+    SSM Manager → greyed, lock
+    AI Assistant → greyed, lock
+    Reports → greyed, lock
+
+AuditLogFeed component:
+  Scrollable list of recent audit events
+  Each item: colored icon, action text, account name, time ago
+  Actions: "EC2 inventory refreshed", "Account switched", "Report exported", etc.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 5 — ENVIRONMENT AND CONFIG
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+.env.example:
+# Backend
+DATABASE_URL=postgresql://cloudops:password@localhost:5432/cloudops_db
+REDIS_URL=redis://localhost:6379/0
+SECRET_KEY=replace-this-with-a-long-random-string
+ENVIRONMENT=development
+MOCK_AWS=true
+AWS_DEFAULT_REGION=ap-south-1
+ANTHROPIC_API_KEY=
+
+# Frontend (Next.js)
+NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_APP_NAME=CloudOps AI
+
+For Replit: add all these as Replit Secrets (not in files).
+Backend reads from environment variables.
+Frontend reads from NEXT_PUBLIC_ prefixed variables.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 6 — README
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Write a README.md that includes:
+
+1. Project overview — what CloudOps AI does and why
+2. Architecture diagram (ASCII) showing: Browser → Next.js → FastAPI → [boto3/mock] → AWS
+3. Setup instructions for Replit (just add Secrets and click Run)
+4. AWS IAM setup — include this EXACT read-only policy JSON:
+
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CloudOpsReadOnly",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:Describe*",
+        "rds:Describe*",
+        "rds:List*",
+        "cloudwatch:Describe*",
+        "cloudwatch:Get*",
+        "cloudwatch:List*",
+        "s3:List*",
+        "s3:GetBucketLocation",
+        "s3:GetBucketEncryption",
+        "s3:GetBucketVersioning",
+        "s3:GetBucketPolicyStatus",
+        "s3:GetPublicAccessBlock",
+        "s3:GetBucketLogging",
+        "s3:GetLifecycleConfiguration",
+        "iam:GenerateCredentialReport",
+        "iam:GetCredentialReport",
+        "iam:List*",
+        "iam:GetAccountSummary",
+        "iam:GetAccountPasswordPolicy",
+        "backup:List*",
+        "backup:Describe*",
+        "ssm:Describe*",
+        "ssm:List*",
+        "ssm:GetInventory",
+        "resource-explorer-2:Search",
+        "resource-explorer-2:ListIndexes",
+        "tag:GetResources",
+        "ce:GetCostAndUsage",
+        "ce:GetCostForecast"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+
+5. How to add an AWS account (step by step)
+6. How to switch between MOCK_AWS=true and real AWS
+7. Safety guarantees (what the platform will never do)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+QUALITY REQUIREMENTS — NON-NEGOTIABLE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Backend:
+- All Pydantic models use v2 syntax (model_config, not class Config)
+- Every AWS call wrapped in try/except with structured error return
+- structlog for all logging (JSON format in production)
+- CORS configured to allow frontend origin
+- /api/health endpoint returns db + redis status
+
+Frontend:
+- TypeScript strict: true in tsconfig
+- No any types — define proper interfaces
+- Loading skeletons on every table (not spinners)
+- Empty states with icon + helpful message on every page
+- All table columns sortable
+- Mobile responsive — tables become scrollable cards on <768px
+- Error boundaries on all pages
+
+Both:
+- App must start and show mock data with zero configuration
+- MOCK_AWS=true must work completely offline (no AWS calls)
+- No hardcoded credentials anywhere in code
